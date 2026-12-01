@@ -1,0 +1,92 @@
+---
+- name: Post RHEL 8 to RHEL 9 Cleanup
+  hosts: localhost
+  become: yes
+  gather_facts: yes
+
+  tasks:
+
+    - name: Verify OS is RHEL 9
+      fail:
+        msg: "This playbook should only run on RHEL 9 systems."
+      when: ansible_distribution_major_version != "9"
+
+    - name: Update all packages
+      dnf:
+        name: "*"
+        state: latest
+        update_cache: yes
+
+    - name: Remove Leapp packages
+      dnf:
+        name:
+          - leapp
+          - leapp-repository
+        state: absent
+      ignore_errors: yes
+
+    - name: Run dnf autoremove
+      command: dnf autoremove -y
+      register: autoremove_result
+      changed_when: "'Nothing to do' not in autoremove_result.stdout"
+
+    - name: Find duplicate packages
+      shell: dnf repoquery --duplicates
+      register: duplicate_packages
+      changed_when: false
+
+    - name: Save duplicate package report
+      copy:
+        content: "{{ duplicate_packages.stdout }}"
+        dest: /tmp/duplicate_packages.txt
+
+    - name: Find extra/orphan packages
+      shell: dnf repoquery --extras
+      register: extra_packages
+      changed_when: false
+
+    - name: Save extra package report
+      copy:
+        content: "{{ extra_packages.stdout }}"
+        dest: /tmp/extra_packages.txt
+
+    - name: Check for RHEL 8 packages
+      shell: rpm -qa | grep el8 || true
+      register: el8_packages
+      changed_when: false
+
+    - name: Save EL8 package report
+      copy:
+        content: "{{ el8_packages.stdout }}"
+        dest: /tmp/el8_packages.txt
+
+    - name: Display EL8 packages found
+      debug:
+        msg: "{{ el8_packages.stdout_lines }}"
+
+    - name: Check installed kernels
+      shell: rpm -qa | grep '^kernel'
+      register: installed_kernels
+      changed_when: false
+
+    - name: Save kernel report
+      copy:
+        content: "{{ installed_kernels.stdout }}"
+        dest: /tmp/kernel_packages.txt
+
+    - name: Clean DNF cache
+      command: dnf clean all
+
+    - name: Verify package database
+      command: rpm -Va
+      register: rpm_verify
+      changed_when: false
+      failed_when: false
+
+    - name: Post-cleanup summary
+      debug:
+        msg:
+          - "Duplicate package report: /tmp/duplicate_packages.txt"
+          - "Extra package report: /tmp/extra_packages.txt"
+          - "EL8 package report: /tmp/el8_packages.txt"
+          - "Kernel report: /tmp/kernel_packages.txt"

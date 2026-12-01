@@ -1,0 +1,55 @@
+---
+- name: Leapp Preupgrade Assessment
+  hosts: localhost
+  become: true
+
+  vars:
+    repos:
+      - rhel-8-for-x86_64-appstream-rpms 
+      - rhel-8-for-x86_64-appstream-rpms
+
+  tasks:
+
+    - name: Enable repositories
+      command: >
+        subscription-manager repos --enable={{ item }}
+      loop: "{{ repos }}"
+
+    - name: Update system
+      dnf:
+        name: "*"
+        state: latest
+        update_cache: true
+
+    - name: Reboot after update
+      reboot:
+        reboot_timeout: 1800
+      when: inventory_hostname != 'localhost'
+
+    - name: Install leapp packages
+      dnf:
+        name:
+          - leapp-upgrade
+        state: present
+
+    - name: Run leapp preupgrade
+      command: leapp preupgrade
+      register: leapp_output
+      ignore_errors: yes
+
+    - name: Save report
+      fetch:
+        src: /var/log/leapp/leapp-report.txt
+        dest: reports/
+        flat: no
+
+    - name: Check inhibitors
+      shell: |
+        grep -i inhibitor /var/log/leapp/leapp-report.txt
+      register: inhibitors
+      failed_when: false
+      changed_when: false
+
+    - name: Display inhibitors
+      debug:
+        var: inhibitors.stdout_lines

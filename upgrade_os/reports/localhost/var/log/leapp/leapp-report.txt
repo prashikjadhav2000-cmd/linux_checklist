@@ -1,0 +1,73 @@
+Risk Factor: high 
+Title: GRUB2 core will be automatically updated during the upgrade
+Summary: On legacy (BIOS) systems, GRUB2 core (located in the gap between the MBR and the first partition) cannot be updated during the rpm transaction and Leapp has to initiate the update running "grub2-install" after the transaction. No action is needed before the upgrade. After the upgrade, it is recommended to check the GRUB configuration.
+Key: ac7030e05d2ee248d34f08a9fa040b352bc410a3
+----------------------------------------
+Risk Factor: high 
+Title: Remote root logins globally allowed using password
+Summary: RHEL 9 no longer allows remote root logins, but the server configuration explicitly overrides this default. The configuration file will not be updated and root is stillgoing to be allowed to login with password. This is not recommended and considered as a security risk. 
+Remediation: [hint] If you depend on remote root logins using passwords, consider setting up a different user for remote administration. Otherwise you can ignore this message.
+Key: e738f78bc8f3a84411a4210e3b609057139d1855
+----------------------------------------
+Risk Factor: low 
+Title: SElinux will be set to permissive mode
+Summary: SElinux will be set to permissive mode. Current mode: enforcing. This action is required by the upgrade process to make sure the upgraded system can boot without beinig blocked by SElinux rules.
+Remediation: [hint] Make sure there are no SElinux related warnings after the upgrade and enable SElinux manually afterwards. Notice: You can ignore the "/root/tmp_leapp_py3" SElinux warnings.
+Key: 39d7183dafba798aa4bbb1e70b0ef2bbe5b1772f
+----------------------------------------
+Risk Factor: low 
+Title: The subscription-manager release is going to be set after the upgrade
+Summary: After the upgrade has completed the release of the subscription-manager will be set to 9.9. This will ensure that you will receive and keep the version you choose to upgrade to.
+Remediation: [hint] If you wish to receive updates for the latest released version of the target system, run `subscription-manager release --unset` after the upgrade.
+Key: 747a4ca25303eda17d1891bb85eeb226be14f252
+----------------------------------------
+Risk Factor: info 
+Title: Excluded target system repositories
+Summary: The following repositories are not supported by Red Hat and are excluded from the list of repositories used during the upgrade.
+- codeready-builder-for-rhel-9-rhui-rpms
+- codeready-builder-for-rhel-9-x86_64-eus-rpms
+- codeready-builder-beta-for-rhel-9-x86_64-rpms
+- codeready-builder-for-rhel-9-x86_64-rpms
+- codeready-builder-for-rhel-9-x86_64-rhui-rpms
+- rhui-codeready-builder-for-rhel-9-x86_64-rhui-rpms
+Remediation: [hint] If some of excluded repositories are still required to be used during the upgrade, execute leapp with the --enablerepo option with the repoid of the repository required to be enabled as an argument (the option can be used multiple times).
+Key: 1b9132cb2362ae7830e48eee7811be9527747de8
+----------------------------------------
+Risk Factor: info 
+Title: The upgrade will prepend the Include directive to OpenSSH sshd_config
+Summary: OpenSSH server configuration needs to be modified to contain Include directive for the target system to work properly and integrate with the other parts of the OS. The following snippet will be added to the /etc/ssh/sshd_config during the ApplicationsPhase: `Include /etc/ssh/sshd_config.d/*.conf`
+Key: 96da6937c25c6492e4f1228ee146795989fd3718
+----------------------------------------
+Risk Factor: info 
+Title: Native NVMe multipath is recommended on the target system.
+Summary: In the case that the system is using dm-multipath on NVMe devices, it is recommended to use the native NVMe multipath instead. We recommend to update the system configuration after the in-place upgrade following the official documentation - see the attached link.
+Related links:
+    - Enabling native multipathing on NVMe devices.: https://red.ht/rhel-9-enabling-multipathing-on-nvme-devices
+Key: ab491faa6fd83c6211399e8e540bfe0c11bd58e6
+----------------------------------------
+Risk Factor: info 
+Title: Native NVMe multipath will be disabled on the target system.
+Summary: To ensure system's storage layout remains consistent during the upgrade, native NVMe multipath will be disabled by adding nvme_core.multipath=N to the default boot entry. In the case that the system does not use multipath, the nvme_core.multipath=N should be manually removed from the target system's boot entry after the upgrade.
+Related links:
+    - Enabling native multipathing on NVMe devices.: https://red.ht/rhel-9-enabling-multipathing-on-nvme-devices
+Key: 2b17aa2f8096b4ea5fabebb60569e5977d14805a
+----------------------------------------
+Risk Factor: info 
+Title: Automatic registration into Red Hat Lightspeed
+Summary: After the upgrade, this system will be automatically registered into Red Hat Lightspeed. To skip the automatic registration, use the '--no-insights-register' command line option or set the LEAPP_NO_INSIGHTS_REGISTER environment variable.
+Key: 693963253195f418526f045b6d630a1f4c7a193d
+----------------------------------------
+Risk Factor: info 
+Title: SElinux relabeling will be scheduled
+Summary: SElinux relabeling will be scheduled as the status is permissive/enforcing.
+Key: 8fb81863f8413bd617c2a55b69b8e10ff03d7c72
+----------------------------------------
+Risk Factor: info 
+Title: LVM filter definition detected.
+Summary: Beginning with RHEL 9, LVM devices file is used by default to select devices used by LVM. Since leapp detected the use of LVM filter in the /etc/lvm/lvm.conf configuration file, the configuration won't be modified to use devices file during the upgrade and the LVM filter will remain in use after the upgrade.
+Related links:
+    - Limiting LVM device visibility and usage: https://red.ht/limiting-lvm-devices-visibility-and-usage
+Remediation: [hint] While not required, switching to the LVM devices file from the LVM filter is possible using the following command. The command uses the existing LVM filter to create the system.devices file which is then used instead of the LVM filter. Before running the command, make sure that 'use_devicesfile=1' is set in /etc/lvm/lvm.conf.
+[command] vgimportdevices
+Key: 419ad408c11ef7e8e89a0fb83106988453f362d6
+----------------------------------------

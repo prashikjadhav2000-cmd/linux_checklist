@@ -1,0 +1,61 @@
+---
+- name: Pre-Upgrade Validation
+  hosts: localhost
+  become: true
+  gather_facts: true
+
+  tasks:
+
+    - name: Verify RHEL 8
+      assert:
+        that:
+          - ansible_distribution == "RedHat"
+          - ansible_distribution_major_version == "8"
+        fail_msg: "Server is not running RHEL 8"
+
+    - name: Display OS Version
+      debug:
+        msg: "{{ ansible_distribution }} {{ ansible_distribution_version }}"
+
+    - name: Check root filesystem usage
+      shell: df -h /
+      register: rootfs
+      changed_when: false
+
+    - name: Show root filesystem usage
+      debug:
+        var: rootfs.stdout_lines
+
+    - name: Check memory
+      shell: free -m
+      register: mem
+      changed_when: false
+
+    - name: Show memory
+      debug:
+        var: mem.stdout_lines
+
+    - name: Validate subscription
+      command: subscription-manager status
+      register: sub_status
+      changed_when: false
+
+    - name: Display subscription
+      debug:
+        var: sub_status.stdout_lines
+
+    - name: Check failed services
+      shell: systemctl --failed --no-pager
+      register: failed_services
+      changed_when: false
+      failed_when: false
+
+    - name: Display failed services
+      debug:
+        var: failed_services.stdout_lines
+
+    - name: Create report directory
+      file:
+        path: /var/log/os_upgrade
+        state: directory
+        mode: '0755'

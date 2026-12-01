@@ -1,0 +1,357 @@
+ 
+---
+- name: RHEL 8 to RHEL 9 Post Upgrade Cleanup
+  hosts: localhost
+  become: true
+  gather_facts: true
+ 
+  vars:
+ 
+    # Target OS
+    target_os_version: "9"
+    old_kernel_pattern: ".el8"
+ 
+    # Execution controls
+    cleanup_enabled: false
+    reboot_enabled: false
+    rescue_rebuild_enabled: false
+    leapp_cleanup_enabled: false
+ 
+    # Populate these only after reviewing the audit output.
+    approved_old_kernel_packages: []
+    approved_old_rhel8_packages: []
+    repositories_to_disable: []
+ 
+  tasks:
+ 
+    # --------------------------------------------------
+    # STEP 1: OS AND KERNEL VERIFICATION
+    # --------------------------------------------------
+ 
+    - name: Check current kernel
+      ansible.builtin.command: uname -r
+      register: current_kernel
+      changed_when: false
+ 
+    - name: Check OS release
+      ansible.builtin.command: cat /etc/redhat-release
+      register: os_release
+      changed_when: false
+ 
+    - name: Display OS and kernel information
+      ansible.builtin.debug:
+        msg:
+          - "OS Release: {{ os_release.stdout }}"
+          - "Kernel: {{ current_kernel.stdout }}"
+          - "Distribution: {{ ansible_distribution }}"
+          - "Version: {{ ansible_distribution_version }}"
+ 
+    - name: Verify RHEL 9
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution_major_version | string == target_os_version
+          - "'.el9' in current_kernel.stdout"
+        fail_msg: "Server is not running the expected RHEL 9 kernel."
+ 
+    # --------------------------------------------------
+    # STEP 2: CHECK DNF CONFIGURATION
+    # --------------------------------------------------
+ 
+    - name: Read DNF configuration
+      ansible.builtin.slurp:
+        src: /etc/dnf/dnf.conf
+      register: dnf_configuration
+ 
+    - name: Display DNF configuration
+      ansible.builtin.debug:
+        msg: "{{ dnf_configuration.content | b64decode }}"
+ 
+    - name: Check whether Leapp packages are excluded
+      ansible.builtin.shell: |
+        grep -in 'exclude' /etc/dnf/dnf.conf || true
+      register: dnf_exclude
+      changed_when: false
+ 
+    - name: Display DNF exclude settings
+      ansible.builtin.debug:
+        var: dnf_exclude.stdout_lines
+ 
+    # --------------------------------------------------
+    # STEP 3: IDENTIFY OLD KERNEL PACKAGES
+    # --------------------------------------------------
+ 
+    - name: Find installed RHEL 8 kernel packages
+      ansible.builtin.shell: |
+        rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' |
+        grep -E '^kernel(-core|-modules|-modules-extra|-devel)?-' |
+        grep -F '.el8' || true
+      register: old_kernel_packages
+      changed_when: false
+ 
+    - name: Display old kernel packages
+      ansible.builtin.debug:
+        var: old_kernel_packages.stdout_lines
+ 
+    - name: Remove approved old kernel packages
+      ansible.builtin.dnf:
+        name: "{{ approved_old_kernel_packages }}"
+        state: absent
+      when:
+        - cleanup_enabled | bool
+        - approved_old_kernel_packages | length > 0
+ 
+    # --------------------------------------------------
+    # STEP 4: IDENTIFY REMAINING RHEL 8 RPM PACKAGES
+    # --------------------------------------------------
+ 
+    - name: Find remaining RHEL 8 packages
+      ansible.builtin.shell: |
+        rpm -qa |
+        grep -E '\.el8([._]|$)' |
+        grep -vE '^(gpg-pubkey|libmodulemd|katello-ca-consumer)' |
+        sort || true
+      register: old_rhel8_packages
+      changed_when: false
+ 
+    - name: Display remaining RHEL 8 packages
+      ansible.builtin.debug:
+        var: old_rhel8_packages.stdout_lines
+ 
+    - name: Remove approved RHEL 8 packages
+      ansible.builtin.dnf:
+        name: "{{ approved_old_rhel8_packages }}"
+        state: absent
+      when:
+        - cleanup_enabled | bool
+        - approved_old_rhel8_packages | length > 0
+ 
+    # --------------------------------------------------
+    # STEP 5: REMOVE LEAPP DEPENDENCY PACKAGES
+    # --------------------------------------------------
+ 
+    - name: Identify installed Leapp packages
+      ansible.builtin.shell: |
+        rpm -qa | grep -i '^leapp' || true
+      register: leapp_packages
+      changed_when: false
+ 
+    - name: Display Leapp packages
+      ansible.builtin.debug:
+        var: leapp_packages.stdout_lines
+ 
+    - name: Remove RHEL 9 Leapp dependency packages
+      ansible.builtin.dnf:
+        name:
+          - leapp-deps-el9
+          - leapp-repository-deps-el9
+        state: absent
+      when: cleanup_enabled | bool
+ 
+    # --------------------------------------------------
+    # STEP 6: CHECK AND DISABLE INCOMPATIBLE REPOSITORIES
+    # --------------------------------------------------
+ 
+    - name: Check enabled and disabled repositories
+      ansible.builtin.command: dnf repolist --all
+      register: repository_list
+      changed_when: false
+ 
+    - name: Display repository list
+      ansible.builtin.debug:
+        var: repository_list.stdout_lines
+ 
+    - name: Disable approved incompatible repositories
+      ansible.builtin.command:
+        argv:
+          - dnf
+          - config-manager
+          - --set-disabled
+          - "{{ item }}"
+      loop: "{{ repositories_to_disable }}"
+      when:
+        - cleanup_enabled | bool
+        - repositories_to_disable | length > 0
+ 
+    # --------------------------------------------------
+    # STEP 7: IDENTIFY OLD KERNEL MODULE DIRECTORIES
+    # --------------------------------------------------
+ 
+    - name: Find old kernel directories
+      ansible.builtin.find:
+        paths: /lib/modules
+        patterns: "*el8*"
+        file_type: directory
+        recurse: false
+      register: old_kernel_directories
+ 
+    - name: Display old kernel directories
+      ansible.builtin.debug:
+        msg: "{{ old_kernel_directories.files |
+          map(attribute='path') | list }}"
+ 
+    # --------------------------------------------------
+    # STEP 8: GRUB VERIFICATION AND CLEANUP
+    # --------------------------------------------------
+ 
+    - name: Get current running kernel
+      ansible.builtin.command: uname -r
+      register: grub_running_kernel
+      changed_when: false
+ 
+    - name: Get default boot kernel
+      ansible.builtin.command: grubby --default-kernel
+      register: default_kernel
+      changed_when: false
+ 
+    - name: Get all GRUB kernel entries
+      ansible.builtin.shell: |
+        grubby --info=ALL |
+        awk -F'"' '/^kernel="/ {print $2}'
+      register: grub_kernels
+      changed_when: false
+ 
+    - name: Identify old RHEL 8 GRUB entries
+      ansible.builtin.set_fact:
+        old_grub_entries: >-
+          {{ grub_kernels.stdout_lines |
+             select('search', '\.el8') | list }}
+ 
+    - name: Display old GRUB entries
+      ansible.builtin.debug:
+        msg:
+          - "Running kernel: {{ grub_running_kernel.stdout }}"
+          - "Default kernel: {{ default_kernel.stdout }}"
+          - "Old GRUB entries: {{ old_grub_entries }}"
+ 
+    # Safety check before removing GRUB entries
+ 
+    - name: Ensure old entries are not running or default
+      ansible.builtin.assert:
+        that:
+          - item != default_kernel.stdout
+          - item != '/boot/vmlinuz-' + grub_running_kernel.stdout
+        fail_msg: >
+          Safety stop. An old kernel entry is currently running
+          or configured as default. Manual review required.
+      loop: "{{ old_grub_entries }}"
+      when: cleanup_enabled | bool
+ 
+    - name: Remove stale RHEL 8 GRUB entries
+      ansible.builtin.command:
+        argv:
+          - grubby
+          - --remove-kernel
+          - "{{ item }}"
+      loop: "{{ old_grub_entries }}"
+      when:
+        - cleanup_enabled | bool
+        - old_grub_entries | length > 0
+ 
+    - name: Verify GRUB entries after cleanup
+      ansible.builtin.shell: |
+        grubby --info=ALL |
+        awk -F'"' '/^kernel="/ {print $2}'
+      register: updated_grub
+      changed_when: false
+ 
+    - name: Identify remaining old GRUB entries
+      ansible.builtin.set_fact:
+        remaining_old_grub: >-
+          {{ updated_grub.stdout_lines |
+             select('search', '\.el8') | list }}
+ 
+    - name: Verify GRUB cleanup
+      ansible.builtin.assert:
+        that:
+          - remaining_old_grub | length == 0
+        fail_msg: "Old RHEL 8 GRUB entries still exist."
+        success_msg: "No old RHEL 8 GRUB entries found."
+ 
+    # --------------------------------------------------
+    # STEP 9: VERIFY BOOTLOADER ENTRY FILES
+    # --------------------------------------------------
+ 
+    - name: Check old kernel references in BLS entries
+      ansible.builtin.shell: |
+        grep -r -F '.el8' /boot/loader/entries/ || true
+      register: old_bls_entries
+      changed_when: false
+ 
+    - name: Display old BLS entries
+      ansible.builtin.debug:
+        var: old_bls_entries.stdout_lines
+ 
+    - name: Verify no old BLS entries remain
+      ansible.builtin.assert:
+        that:
+          - old_bls_entries.stdout | length == 0
+        fail_msg: "Old RHEL 8 references still exist in BLS files."
+        success_msg: "BLS verification successful."
+      when: cleanup_enabled | bool
+ 
+    # --------------------------------------------------
+    # STEP 10: CHECK RESCUE KERNEL
+    # --------------------------------------------------
+ 
+    - name: Check existing rescue kernel files
+      ansible.builtin.shell: |
+        ls /boot/vmlinuz-*rescue* \
+           /boot/initramfs-*rescue* 2>/dev/null || true
+      register: rescue_files
+      changed_when: false
+ 
+    - name: Display rescue files
+      ansible.builtin.debug:
+        var: rescue_files.stdout_lines
+ 
+    # --------------------------------------------------
+    # STEP 11: REBUILD RESCUE KERNEL
+    # --------------------------------------------------
+ 
+    - name: Install rescue configuration package
+      ansible.builtin.dnf:
+        name: dracut-config-rescue
+        state: present
+      when: rescue_rebuild_enabled | bool
+ 
+    - name: Remove existing rescue kernel and initramfs
+      ansible.builtin.shell: |
+        rm -f /boot/vmlinuz-*rescue* \
+              /boot/initramfs-*rescue*
+      when: rescue_rebuild_enabled | bool
+ 
+    - name: Recreate rescue kernel and initramfs
+      ansible.builtin.command:
+        argv:
+          - /usr/lib/kernel/install.d/51-dracut-rescue.install
+          - add
+          - "{{ ansible_kernel }}"
+          - /boot
+          - "/boot/vmlinuz-{{ ansible_kernel }}"
+      when: rescue_rebuild_enabled | bool
+ 
+    # --------------------------------------------------
+    # STEP 12: CHECK RESCUE INITRAMFS
+    # --------------------------------------------------
+ 
+    - name: Verify rescue initramfs
+      ansible.builtin.shell: |
+        ls /boot/initramfs-*rescue*.img >/dev/null 2>&1 &&
+        lsinitrd /boot/initramfs-*rescue*.img |
+        grep -qm1 "$(uname -r)/kernel/" &&
+        echo OK || echo FAIL
+      register: rescue_verification
+      changed_when: false
+      failed_when: false
+ 
+    - name: Display rescue verification
+      ansible.builtin.debug:
+        var: rescue_verification.stdout
+ 
+    - name: Assert rescue image verification
+      ansible.builtin.assert:
+        that:
+          - rescue_verification.stdout == "OK"
+        fail_msg: "Rescue initramfs verification failed."
+        success_msg: "Rescue initramfs" 
+ 
